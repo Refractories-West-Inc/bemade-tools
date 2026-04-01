@@ -705,19 +705,46 @@ class ETLExecutor:
         )
 
         # Derive base URL from Odoo config
+        # http_interface is the bind address (often "0.0.0.0" or ""), not a
+        # connect address — always connect to localhost for local dispatch.
         from odoo.tools import config
-        http_interface = config.get("http_interface", "localhost") or "localhost"
         http_port = config.get("http_port", 8069)
-        base_url = f"http://{http_interface}:{http_port}"
+        base_url = f"http://127.0.0.1:{http_port}"
 
         # Create a temporary API key for this dispatch run, then clean it up.
+        # The key must be owned by an *active* user — Odoo's _check_credentials
+        # filters WHERE u.active, so a key owned by an inactive user (e.g.
+        # __system__, uid=1) always returns 401.  When the current user is
+        # inactive (common in shell mode), fall back to any active internal user.
         from datetime import date, timedelta
         env = self.ctx.env
-        apikeys = env["res.users.apikeys"].sudo()
+        key_name = f"ETL dispatch ({self.pipeline.importer_model_name})"
         tomorrow = date.today() + timedelta(days=1)
+
+        # Resolve the env to use for key creation — must be an active user.
+        if env.user.active:
+            key_env = env
+        else:
+            active_user = env["res.users"].sudo().search(
+                [("active", "=", True), ("share", "=", False)], limit=1
+            )
+            if not active_user:
+                raise RuntimeError(
+                    "ETL dispatch: no active internal user found to create API key. "
+                    "Ensure at least one active user exists in this database."
+                )
+            _logger.info(
+                "ETL dispatch: current user (uid=%d) is inactive; creating API key as %s (uid=%d)",
+                env.uid,
+                active_user.login,
+                active_user.id,
+            )
+            key_env = env(user=active_user)
+
+        apikeys = key_env["res.users.apikeys"]
         api_key = apikeys._generate(
             scope=None,
-            name=f"ETL dispatch ({self.pipeline.importer_model_name})",
+            name=key_name,
             expiration_date=tomorrow,
         )
         env.cr.commit()
@@ -725,7 +752,7 @@ class ETLExecutor:
         dispatcher = ChunkDispatcher(
             base_url=base_url,
             api_key=api_key,
-            dbname=self.ctx.env.cr.dbname,
+            dbname=env.cr.dbname,
         )
 
         try:
@@ -739,9 +766,7 @@ class ETLExecutor:
             dispatcher.close()
             # Delete the temporary API key
             try:
-                apikeys.sudo().search(
-                    [("name", "=", f"ETL dispatch ({self.pipeline.importer_model_name})")]
-                ).unlink()
+                apikeys.search([("name", "=", key_name)]).unlink()
                 env.cr.commit()
             except Exception:
                 _logger.warning("Failed to clean up temporary ETL API key", exc_info=True)

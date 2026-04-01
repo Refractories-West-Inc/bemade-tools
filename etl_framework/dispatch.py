@@ -76,12 +76,13 @@ class ChunkDispatcher:
         )
         self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
-        self._session.headers.update(
-            {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            }
-        )
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        if dbname:
+            headers["X-Odoo-Database"] = dbname
+        self._session.headers.update(headers)
 
     def _post_chunk(
         self,
