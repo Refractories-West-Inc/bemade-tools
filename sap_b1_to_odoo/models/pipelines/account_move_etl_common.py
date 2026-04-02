@@ -580,6 +580,8 @@ class AccountMoveCommon(models.AbstractModel):
             "sap_docnum": order["docnum"],
             "sap_table": sap_header_table,
             "ref": order["numatcard"],
+            "name": f"SAP-{sap_header_table.upper()}-{order['docnum']}",
+            "posted_before": True,
             "line_ids": move_lines,
             "invoice_user_id": invoice_user_id,
             "currency_id": currency_id,

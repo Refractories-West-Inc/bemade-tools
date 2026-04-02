@@ -97,7 +97,8 @@ class ProductImporter(models.AbstractModel):
         Returns:
             List of product value dictionaries ready for creation.
         """
-        sap_products = extracted["extract_products"]
+        data = extracted["extract_products"]
+        sap_products = data.records if hasattr(data, "records") else data
 
         # Use pre-computed lookups from class cache
         cache = ProductImporter._lookup_cache
@@ -109,6 +110,8 @@ class ProductImporter(models.AbstractModel):
 
         product_vals = []
         for sap_product in sap_products:
+            if sap_product is None:
+                continue
             # Determine category
             categ_id = (
                 categories_map.get(sap_product["itmsgrpcod"])

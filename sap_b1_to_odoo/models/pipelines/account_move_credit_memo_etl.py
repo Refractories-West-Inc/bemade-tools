@@ -175,9 +175,20 @@ class AccountMoveCreditMemoETLImporter(models.AbstractModel):
 
         self._create_pending_currency_rates(lookups)
 
-        moves = ctx.env["account.move"].create(move_vals)
-        ctx.env.flush_all()
-        moves.action_post()
+        import sys
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 50000))
+        try:
+            _BATCH = 50
+            moves = ctx.env["account.move"].browse()
+            for i in range(0, len(move_vals), _BATCH):
+                batch = ctx.env["account.move"].create(move_vals[i:i + _BATCH])
+                ctx.env.flush_all()
+                batch.action_post()
+                ctx.env.flush_all()
+                moves |= batch
+        finally:
+            sys.setrecursionlimit(old_limit)
         _logger.info(f"Created and posted {len(moves)} A/R credit memos")
 
 
@@ -348,7 +359,18 @@ class AccountMoveVendorCreditMemoETLImporter(models.AbstractModel):
 
         self._create_pending_currency_rates(lookups)
 
-        moves = ctx.env["account.move"].create(move_vals)
-        ctx.env.flush_all()
-        moves.action_post()
+        import sys
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 50000))
+        try:
+            _BATCH = 50
+            moves = ctx.env["account.move"].browse()
+            for i in range(0, len(move_vals), _BATCH):
+                batch = ctx.env["account.move"].create(move_vals[i:i + _BATCH])
+                ctx.env.flush_all()
+                batch.action_post()
+                ctx.env.flush_all()
+                moves |= batch
+        finally:
+            sys.setrecursionlimit(old_limit)
         _logger.info(f"Created and posted {len(moves)} A/P credit memos")

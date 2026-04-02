@@ -172,9 +172,20 @@ class AccountMoveBillETLImporter(models.AbstractModel):
         # Batch-create any pending currency rates before creating moves
         self._create_pending_currency_rates(lookups)
 
-        bills = ctx.env["account.move"].create(bill_vals)
-        ctx.env.flush_all()
-        bills.action_post()
+        import sys
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 50000))
+        try:
+            _BATCH = 50
+            bills = ctx.env["account.move"].browse()
+            for i in range(0, len(bill_vals), _BATCH):
+                batch = ctx.env["account.move"].create(bill_vals[i:i + _BATCH])
+                ctx.env.flush_all()
+                batch.action_post()
+                ctx.env.flush_all()
+                bills |= batch
+        finally:
+            sys.setrecursionlimit(old_limit)
 
     def _get_order_line_link_config(self):
         """Return configuration for linking bill lines to purchase order lines."""

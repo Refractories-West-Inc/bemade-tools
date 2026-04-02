@@ -157,10 +157,25 @@ class AccountMoveInvoiceETLImporter(models.AbstractModel):
         # Batch-create any pending currency rates before creating moves
         self._create_pending_currency_rates(lookups)
 
-        moves = ctx.env["account.move"].create(move_vals)
-        ctx.env.flush_all()
-        # Skip Odoo's automatic COGS generation - we've imported COGS from SAP
-        moves.with_context(skip_cogs_generation=True).action_post()
+        import sys
+        # Increase recursion limit: _compute_name on account.move causes ~22
+        # frames of recursion per pending record when action_post triggers a
+        # flush. With batch of 50, worst case is ~50*22 = 1100 frames.
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 50000))
+        try:
+            _BATCH = 50
+            all_moves = ctx.env["account.move"].browse()
+            for i in range(0, len(move_vals), _BATCH):
+                batch = ctx.env["account.move"].create(move_vals[i:i + _BATCH])
+                ctx.env.flush_all()
+                # Skip Odoo's automatic COGS generation - we've imported COGS from SAP
+                batch.with_context(skip_cogs_generation=True).action_post()
+                ctx.env.flush_all()
+                all_moves |= batch
+            moves = all_moves
+        finally:
+            sys.setrecursionlimit(old_limit)
 
     @api.model
     def _trigger_recomputation(self, lines):

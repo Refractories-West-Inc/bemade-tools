@@ -381,7 +381,18 @@ class AccountPaymentReconciliation(models.AbstractModel):
         _logger.info(
             f"[PaymentReconciliation] Batch posting {len(payment_moves)} payment entries"
         )
-        payment_moves.action_post()
+        import sys
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 50000))
+        try:
+            _BATCH = 50
+            for i in range(0, len(payment_moves), _BATCH):
+                payment_moves[i:i + _BATCH].action_post()
+        finally:
+            sys.setrecursionlimit(old_limit)
+
+        # Flush once after all posting is complete, before reconciliation
+        ctx.env.flush_all()
 
         # Phase 4: Reconcile each pair (can't be batched)
         reconciled_count = 0
@@ -394,9 +405,15 @@ class AccountPaymentReconciliation(models.AbstractModel):
             )
 
             if payment_line and line_to_reconcile:
-                with ctx.skippable(f"payment move {payment_move.id}"):
-                    (line_to_reconcile + payment_line).reconcile()
-                    reconciled_count += 1
+                try:
+                    with ctx.env.cr.savepoint(flush=False):
+                        (line_to_reconcile + payment_line).reconcile()
+                        reconciled_count += 1
+                except Exception as e:
+                    _logger.warning(
+                        "[PaymentReconciliation] Skipping recon for move %s: %s",
+                        payment_move.id, e,
+                    )
 
         _logger.info(
             f"[PaymentReconciliation] Chunk complete: {reconciled_count} reconciled "

@@ -336,7 +336,18 @@ class AccountInternalReconciliation(models.AbstractModel):
         _logger.info(
             f"[InternalReconciliation] Batch posting {len(recon_moves)} journal entries"
         )
-        recon_moves.action_post()
+        import sys
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 50000))
+        try:
+            _BATCH = 50
+            for i in range(0, len(recon_moves), _BATCH):
+                recon_moves[i:i + _BATCH].action_post()
+        finally:
+            sys.setrecursionlimit(old_limit)
+
+        # Flush once after all posting is complete, before reconciliation
+        ctx.env.flush_all()
 
         # Phase 4: Reconcile each pair (can't be batched)
         reconciled_count = 0
@@ -355,9 +366,17 @@ class AccountInternalReconciliation(models.AbstractModel):
                 )
 
             if recon_line and line_to_reconcile:
-                with ctx.skippable(f"recon move {recon_move.id}"):
-                    (line_to_reconcile + recon_line).reconcile()
-                    reconciled_count += 1
+                try:
+                    # Use flush=False to avoid triggering payment_state recomputation
+                    # cascade before each reconciliation (avoids cursor corruption)
+                    with ctx.env.cr.savepoint(flush=False):
+                        (line_to_reconcile + recon_line).reconcile()
+                        reconciled_count += 1
+                except Exception as e:
+                    _logger.warning(
+                        "[InternalReconciliation] Skipping recon for move %s: %s",
+                        recon_move.id, e,
+                    )
 
         _logger.info(
             f"[InternalReconciliation] Chunk complete: {reconciled_count} reconciled "

@@ -188,7 +188,14 @@ class MultiprocessingConfig:
         Returns:
             True if multiprocessing should be used, False otherwise.
         """
-        return self.enabled and record_count >= self.threshold
+        if not self.enabled or record_count < self.threshold:
+            return False
+        # Respect single-process mode (--workers=0)
+        from odoo.tools import config
+        odoo_workers = int(config.get("workers", 0) or 0)
+        if odoo_workers == 0:
+            return False
+        return True
 
     def get_workers(self) -> int:
         """Get the number of concurrent HTTP workers to dispatch to.
@@ -197,10 +204,13 @@ class MultiprocessingConfig:
             Number of workers. Defaults to ``odoo.tools.config['workers'] - 1``
             (reserve one worker for the orchestrator), falling back to 3.
         """
-        if self.max_workers is not None:
-            return self.max_workers
         from odoo.tools import config
         odoo_workers = int(config.get("workers", 0) or 0)
+        if self.max_workers is not None:
+            # Cap explicit max_workers by actual Odoo worker count
+            if odoo_workers > 1:
+                return min(self.max_workers, odoo_workers - 1)
+            return self.max_workers
         if odoo_workers > 1:
             return odoo_workers - 1
         return 3
